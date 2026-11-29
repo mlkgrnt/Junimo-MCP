@@ -729,6 +729,9 @@ let tool_go_to =
           ("x", p_int "目标格 x 坐标（必填）");
           ("y", p_int "目标格 y 坐标（必填）");
           ("timeout", p_int ~minimum:1 ~maximum:180 ~default:60 "超时秒数，默认 60");
+          ( "paceMs",
+            p_int ~minimum:0 ~maximum:1000 ~default:0
+              "0（默认）= 快走（每帧一格、约 12 格/秒、**没有走路动画**）；>0 = **原生行走**：按住方向键沿路径走，有走路动画、约 4 格/秒，适合录制/演示" );
         ];
     with_strip = true;
     run =
@@ -736,6 +739,7 @@ let tool_go_to =
         let x = need_int args "x" in
         let y = need_int args "y" in
         let timeout = float_of_int (get_int args "timeout" 60) in
+        let pace_ms = get_int args "paceMs" 0 in
         let st0 = require_world () in
         (* 模态界面卫检：菜单/对话开着时角色**根本无法移动**（真机压测逮到：送礼后的对话框
            没关，go_to 连着 3 轮各干等 25s 才超时）。无选项对话会自动按掉再走；
@@ -759,7 +763,27 @@ let tool_go_to =
             (st, `Legacy r)
           else
             let sub = max 2.0 (min 20.0 (timeout /. 2.)) in
-            match Wait.walk_to_and_wait ~timeout:sub ~loc:loc0 ~x ~y () with
+
+            (* paceMs > 0 = 原生行走：**失败不回退瞬移**。回退会让"看起来在走路"的承诺破掉，
+               而且真机里原生行走失败基本只有一个原因（路径穿不过去）。 *)
+            let no_fallback (st, o) =
+              match o with
+              | Wait.Walk_unavailable why ->
+                  failwith
+                    (Printf.sprintf
+                       "原生行走需要 JunimoBridge ≥ 0.4.0（/walk_to 的 paceMs）；当前 mod 不支持：%s"
+                       why)
+              | Wait.Walk_timeout ->
+                  failwith "原生行走超时（paceMs 越大越慢；把 timeout 调大或改 paceMs=0）"
+              | Wait.Walk_stalled ->
+                  failwith "原生行走卡住了（目标可能被障碍/水隔断；改用 paceMs=0 或换目标）"
+              | _ -> (st, `Walk o)
+            in
+
+            if pace_ms > 0 then
+              no_fallback (Wait.walk_to_and_wait ~timeout ~loc:loc0 ~x ~y ~pace_ms ())
+            else
+              match Wait.walk_to_and_wait ~timeout:sub ~loc:loc0 ~x ~y () with
             | _, Wait.Walk_unavailable why ->
                 Config.info "go_to: /walk_to 不可用（%s）→ 回退分段接力" why;
                 let st, r = Wait.travel_to ~timeout:(remaining ()) ~x ~y () in

@@ -125,7 +125,7 @@ curl -sS --noproxy '*' http://localhost:7850/status
 | Percepción | `get_state` | Estado completo (jugador / posición / hora / **clima** / inventario / menú) + resumen de estado |
 | | `look` | Escanea un radio: cultivos (fase / regado / listo para cosechar), objetos, árboles y piedras, NPC |
 | | `get_inventory` | Lista del inventario (la regadera incluye el agua restante) |
-| Movimiento | `go_to` | Movimiento con búsqueda de ruta (**las distancias largas se dividen automáticamente en tramos**; rechaza el atajo recto que atraviesa muros; ≤1 casilla cuenta como llegada — algunas casillas de destino no son transitables y se detiene en una adyacente informando las coordenadas reales) |
+| Movimiento | `go_to` | Movimiento con búsqueda de ruta (**las distancias largas se dividen automáticamente en tramos**; rechaza el atajo recto que atraviesa muros; ≤1 casilla cuenta como llegada — algunas casillas de destino no son transitables y se detiene en una adyacente informando las coordenadas reales) `paceMs>0` camina de forma nativa (animación real, ~4 casillas/s; para grabar) |
 | | `warp` | Teletransporte entre mapas (asíncrono; relee para confirmar dónde aterrizaste) |
 | | `face` | Girar 0 arriba / 1 derecha / 2 abajo / 3 izquierda |
 | Interacción | `swing_tool` | Usar la herramienta una vez (pasa por `/use`: validación del lado del juego e informa la casilla realmente afectada) |

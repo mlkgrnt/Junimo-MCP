@@ -214,11 +214,13 @@ let tool_area ?max_time ~operation ~x1 ~y1 ~x2 ~y2 () =
    （或 /alerts 的 walk_completed）。入口校验失败会回 {ok:false, error:"…"}
    （越界 / 门格 / 站不住），**故不做 check**，由调用方转述成中文。
    location 必须传**当前地图名**（不传会被当成跨图 → 找不到该图）。 *)
-let walk_to ~location ~x ~y ?(allow_water = false) ?(allow_warp = false) () =
+let walk_to ~location ~x ~y ?(allow_water = false) ?(allow_warp = false)
+    ?(pace_ms = 0) () =
   let fields =
     [ ("location", `String location); ("x", `Int x); ("y", `Int y) ]
     @ (if allow_water then [ ("allowWater", `Bool true) ] else [])
     @ (if allow_warp then [ ("allowWarp", `Bool true) ] else [])
+    @ (if pace_ms > 0 then [ ("paceMs", `Int pace_ms) ] else [])
   in
   Http_client.post_json_json (base () ^ "/walk_to")
     (Yojson.Safe.to_string (`Assoc fields))

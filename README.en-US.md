@@ -125,7 +125,7 @@ curl -sS --noproxy '*' http://localhost:7850/status
 | Perception | `get_state` | Full state (player / position / time / **weather** / inventory / menu) + state strip |
 | | `look` | Scan a radius: crops (stage / watered / harvestable), objects, trees & stones, NPCs |
 | | `get_inventory` | Inventory listing (the watering can includes its remaining water) |
-| Movement | `go_to` | Pathfinding movement (**long distances are automatically split into shuttles**; refuses the straight-through-walls fallback; ≤1 tile away counts as arrived — some destination tiles aren't standable in-game, so it stops adjacent and reports the real coordinates) |
+| Movement | `go_to` | Pathfinding movement (**long distances are automatically split into shuttles**; refuses the straight-through-walls fallback; ≤1 tile away counts as arrived — some destination tiles aren't standable in-game, so it stops adjacent and reports the real coordinates) `paceMs>0` walks natively (real walk animation, ~4 tiles/s; for recording) |
 | | `warp` | Cross-map teleport (async; reads back to confirm where you landed) |
 | | `face` | Turn 0 up / 1 right / 2 down / 3 left |
 | Interaction | `swing_tool` | Swing the tool once (goes through `/use`: server-side validation, reports the tile actually hit) |

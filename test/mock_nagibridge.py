@@ -132,6 +132,8 @@ class World:
         self.pending_answer = None
         self.move_target = None
         self.move_start = 0.0
+        # 当前地点（/warp 会改它）：sleep 需要「在农舍里」才真的写盘，工具会先 warp FarmHouse
+        self.loc_name = "Farm"
         # v3（Remix 仿真）：NPC / 好感 / 天气 / 节日活动
         self.npcs = [
             {"name": "Abigail", "displayName": "阿比盖尔", "x": 6, "y": 3, "facing": 2},
@@ -202,7 +204,7 @@ class World:
                 "isMoving": self.is_moving(),
                 "fishing": None,
             },
-            "location": {"name": "Farm", "mapWidth": self.w, "mapHeight": self.h},
+            "location": {"name": self.loc_name, "mapWidth": self.w, "mapHeight": self.h},
             "time": {
                 "timeOfDay": self.time_of_day,
                 "dayOfMonth": self.day,
@@ -305,6 +307,8 @@ class World:
         if "y" in body:
             self.py = int(body["y"])
         self.move_target = None
+        if loc:
+            self.loc_name = loc
         return {"ok": True, "location": loc, "x": self.px, "y": self.py}
 
     def tool(self, body):

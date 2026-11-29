@@ -204,10 +204,10 @@ type walk_outcome =
     到达判据与 [move_to] 同源：切比雪夫距离 ≤1 且连续 2 次 isMoving=false
     （mod 是发射后不管的，只能靠轮询；请求本身只花几毫秒）。
     [stall] = 连续多少秒"玩家一动没动"就认定路线不通、提前放手（默认 5s）。 *)
-let walk_to_and_wait ?(timeout = 60.0) ?(stall = 5.0) ~loc ~x ~y () :
+let walk_to_and_wait ?(timeout = 60.0) ?(stall = 5.0) ?(pace_ms = 0) ~loc ~x ~y () :
     Game_state.t * walk_outcome =
   match
-    try Ok (Game_api.walk_to ~location:loc ~x ~y ())
+    try Ok (Game_api.walk_to ~location:loc ~x ~y ~pace_ms ())
     with e -> Error (Printexc.to_string e)
   with
   | Error e -> (Game_state.fetch (), Walk_unavailable e)
