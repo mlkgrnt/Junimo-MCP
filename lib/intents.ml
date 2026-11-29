@@ -1559,6 +1559,159 @@ let tool_plant =
           r);
   }
 
+(* 种子 id → (名字, 数量)：从 /state 的原始 JSON 反查背包。
+
+   `Game_state.inventory` 只留了名字/数量/类别，没有 itemId；而作物格给的是 `seedId`。
+   按名字匹配在中文档里会直接失效（作物 DisplayName 是「防风草」，种子叫 Parsnip Seeds），
+   所以必须按 id 比。两边 id 形状不同：作物格是 "472"，背包是 "(O)472" —— 归一化后比。 *)
+let seed_lookup (st : Game_state.t) (seed_id : string) : (string * int) option =
+  let norm s =
+    let s = String.trim s in
+    match String.rindex_opt s ')' with
+    | Some i when i + 1 < String.length s ->
+        String.sub s (i + 1) (String.length s - i - 1)
+    | _ -> s
+  in
+  let want = norm seed_id in
+  match Game_state.member "inventory" st.raw with
+  | Some (`List items) ->
+      List.find_map
+        (fun it ->
+          let id = Game_state.get_str it [ "itemId" ] in
+          let name = Game_state.get_str it [ "name" ] in
+          let n =
+            match Game_state.member "stack" it with
+            | Some v -> Game_state.to_int v
+            | None -> 1
+          in
+          if id <> "" && norm id = want && name <> "" then Some (name, n) else None)
+        items
+  | _ -> None
+
+let tool_replant =
+  {
+    name = "replant";
+    description =
+      "收完自动补种同种作物：扫描半径内的成熟作物 → 一次性收割 → 把**刚收空的格子**种回同种种子。\
+       种子按 mod 给出的 `seedId` 反查背包（不靠作物名字 —— 名字是本地化的，中文档里对不上）。\
+       什么时候用：一片作物成熟、想收完立刻续种（省掉「收+锄+买种+播」四步，也不会种错品种）。\
+       注意：**再生作物**（蓝莓/蔓越莓这类收完植物还在的）**只收不补**，不会被拔掉重种；\
+       背包里没有同种种子、或种子用完了 → 该格只收不补，回执会写明；\
+       体力低于 15% 自动停止；单次最多补 60 格。";
+    schema =
+      obj_schema
+        [
+          ( "radius",
+            p_int ~minimum:1 ~maximum:30 ~default:15 "扫描半径（格），默认 15" );
+        ];
+    with_strip = true;
+    run =
+      (fun args ->
+        let radius = get_int args "radius" 15 in
+        let _ = require_world () in
+        let _ = require_no_menu ~what:"补种" () in
+        (* 1) 收前快照：哪些格子成熟了、各自该补什么种子 *)
+        let sur = Game_api.surroundings ~radius () in
+        let snap =
+          match Game_state.member "tiles" sur with
+          | Some (`List ts) ->
+              List.filter_map
+                (fun t ->
+                  let harvestable =
+                    match Game_state.member "harvestable" t with
+                    | Some (`Bool b) -> b
+                    | _ -> false
+                  in
+                  let crop = Game_state.get_str t [ "crop" ] in
+                  if harvestable && crop <> "" then
+                    Some
+                      ( Game_state.get_int t [ "x" ],
+                        Game_state.get_int t [ "y" ],
+                        Game_state.get_str t [ "seedId" ] )
+                  else None)
+                ts
+          | _ -> []
+        in
+        if snap = [] then
+          Printf.sprintf
+            "半径 %d 内没有成熟作物。补种是基于「刚收空的格子」做的 —— 先要有得收。" radius
+        else begin
+          (* 2) 收割（游戏侧一次性收掉半径内所有成熟作物） *)
+          let _ = Game_api.harvest ~radius () in
+          (* 3) 收后重扫：还带着作物的格子 = 再生作物 / 这次没收成 → 不动它 *)
+          let after = Game_api.surroundings ~radius () in
+          let occupied =
+            match Game_state.member "tiles" after with
+            | Some (`List ts) ->
+                List.filter_map
+                  (fun t ->
+                    if Game_state.get_str t [ "crop" ] <> "" then
+                      Some (Game_state.get_int t [ "x" ], Game_state.get_int t [ "y" ])
+                    else None)
+                  ts
+            | _ -> []
+          in
+          let emptied =
+            List.filter (fun (x, y, _) -> not (List.mem (x, y) occupied)) snap
+          in
+          let kept = List.length snap - List.length emptied in
+          let cap = 60 in
+          let truncated = List.length emptied > cap in
+          let emptied =
+            if truncated then List.filteri (fun i _ -> i < cap) emptied else emptied
+          in
+          if emptied = [] then
+            Printf.sprintf "收了 %d 格，但没有可补种的空格（%d 格是再生作物或没收成）。"
+              (List.length snap) kept
+          else begin
+            let tbl = Hashtbl.create 64 in
+            List.iter (fun (x, y, s) -> Hashtbl.replace tbl (x, y) s) emptied;
+            let no_seed = ref 0 in
+            let cells = List.map (fun (x, y, _) -> (x, y)) emptied in
+            let op tx ty =
+              let seed_id =
+                match Hashtbl.find_opt tbl (tx, ty) with Some s -> s | None -> ""
+              in
+              if seed_id = "" then Op_skip "这格没拿到 seedId（mod 版本旧？只收不补）"
+              else
+                let st = Game_state.fetch () in
+                match seed_lookup st seed_id with
+                | None ->
+                    incr no_seed;
+                    Op_skip "背包里没有同种种子（只收不补）"
+                | Some (_, n) when n <= 0 ->
+                    incr no_seed;
+                    Op_skip "同种种子用完了（只收不补）"
+                | Some (name, _) -> (
+                    match (try Some (Game_api.select ~name ()) with _ -> None) with
+                    | None -> Op_fail (Printf.sprintf "选中种子 %s 失败" name)
+                    | Some _ ->
+                        op_use_effect ~tile:(tx, ty)
+                          ~expect:(fun t -> Game_state.member "crop" t <> None)
+                          ~soft:[] ())
+            in
+            let notes =
+              (if kept > 0 then
+                 [
+                   Printf.sprintf
+                     "只收不补：%d 格（再生作物收完植物还在，或这次没收成）" kept;
+                 ]
+               else [])
+              @ (if !no_seed > 0 then
+                   [ Printf.sprintf "缺种子：%d 格只收没补（背包里没有或已用完）" !no_seed ]
+                 else [])
+              @ if truncated then [ Printf.sprintf "超过 %d 格上限，剩下的没处理" cap ]
+                else []
+            in
+            render_exec_result ~notes
+              ~what:
+                (Printf.sprintf "补种（半径 %d）：成熟 %d 格，收割 %d 格" radius
+                   (List.length snap) (List.length emptied))
+              (run_cells ~op cells)
+          end
+        end);
+  }
+
 let tool_water =
   {
     name = "water";
@@ -2933,6 +3086,7 @@ let all : tool list =
     tool_select_item;
     tool_till;
     tool_plant;
+    tool_replant;
     tool_water;
     tool_harvest;
     (* 生计组（v2） *)
