@@ -259,3 +259,9 @@ command = "<EXE>"
 
 - `README.md` — 安装、工具全表、已知限制
 - `test/` — 四层测试套件
+
+### GitHub Release 标题规范
+
+**一律 `Junimo-MCP vX.Y.Z`**，不加任何描述性后缀。
+细节全写在 Release 正文（`release/notes-vX.Y.Z.md`）；标题只用来在列表里认版本，混进描述反而难扫。
+tag 也用 `vX.Y.Z`，与标题里的版本一致。
