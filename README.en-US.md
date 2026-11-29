@@ -4,7 +4,7 @@
 
 [简体中文](README.md) · [繁體中文](README.zh-Hant.md) · **English** · [Español](README.es-ES.md)
 
-A **hand-written OCaml** MCP server — a pair of working hands for AI agents in *Stardew Valley*: **41 intent tools** (including story reading and menu closing) covering everything from tilling and harvesting to item pickup, meals, socializing, and festivals, executed reliably end to end.
+A **hand-written OCaml** MCP server — a pair of working hands for AI agents in *Stardew Valley*: **43 intent tools** (including story reading and menu closing) covering everything from tilling and harvesting to item pickup, meals, socializing, and festivals, executed reliably end to end.
 
 - **Protocol layer**: JSON-RPC 2.0 over stdio, implemented by hand (`initialize` / `tools/list` / `tools/call`), zero MCP framework dependencies
 - **Control layer**: native HTTP with keep-alive (OCaml sockets) → [JunimoBridge](https://github.com/mlkgrnt/junimo-bridge) (default `http://localhost:7850`) → the in-game character; [NagiBridge-Remix](https://github.com/pendel001/NagiBridge-Remix) is also supported (`7842`, point `STARDEW_API_URL` at it)
@@ -35,7 +35,7 @@ You only need two things: ① a Windows machine with *Stardew Valley* installed;
 ```
 ┌────────────┐   stdio (JSON-RPC)   ┌──────────────────┐   HTTP localhost:7850   ┌──────────────────┐
 │ MCP client │ ◄──────────────────► │ junimo-mcp.exe  │ ◄─────────────────────► │  JunimoBridge    │ ──► Stardew Valley
-│  (your AI) │    41 intent tools   │    (OCaml 5.5)   │   native HTTP (socket)  │    (SMAPI mod)   │
+│  (your AI) │    43 intent tools   │    (OCaml 5.5)   │   native HTTP (socket)  │    (SMAPI mod)   │
 └────────────┘                       └──────────────────┘                         └──────────────────┘
 ```
 
@@ -100,7 +100,7 @@ It **does not take effect automatically**: in WorkBuddy open *Connector manageme
 | Codex | `~/.codex/config.toml` | `codex mcp add junimo -- "<EXE>"` |
 | DeepSeek Harness | dsh profile (`dsh plugin add`) | Use the [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo) plugin — one command, exe bundled |
 
-> **DeepSeek Harness users**: there is no need to hand-write a cordis patch. [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo) packages all 41 tools of this project as a dsh bundle. It ships `junimo-mcp.exe`, a deployment doctor (`junimo_doctor`), game lifecycle tools (focus / launch / load save), a bundled skill, and the operating-discipline prompt.
+> **DeepSeek Harness users**: there is no need to hand-write a cordis patch. [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo) packages all 43 tools of this project as a dsh bundle. It ships `junimo-mcp.exe`, a deployment doctor (`junimo_doctor`), game lifecycle tools (focus / launch / load save), a bundled skill, and the operating-discipline prompt.
 >
 > ```bash
 > dsh plugin --profile web add github:mlkgrnt/dsh-junimo
@@ -141,6 +141,8 @@ curl -sS --noproxy '*' http://localhost:7850/status
 | | `plant` | Batch planting (tiles must be tilled; "crop already here" is a soft skip) |
 | | `water` | Scans for "planted but not watered" tiles and waters them one by one (refills the can automatically) |
 | | `harvest` | Batch-harvest mature crops (instant in-game; goes straight into the inventory) |
+| | `replant` | Harvest, then re-sow the same seed on every tile the harvest emptied (regrowing crops are never uprooted) |
+| | `daily_routine` | One-call daily loop: harvest / replant / water / pet / ship / sleep (pick with `steps`) |
 | Chests | `chest_scan` | Scan every chest on the current map (position + contents + slot) |
 | | `chest_take` | Take from one chest (`name` or `slot`; `count` defaults to all; if it doesn't fit it stays in the chest and says so) |
 | | `chest_take_list` | Gather a list across chests (only chests within 4 tiles, i.e. reachable; distant ones are reported under tooFar with coordinates) |

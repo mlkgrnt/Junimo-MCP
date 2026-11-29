@@ -4,7 +4,7 @@
 
 [简体中文](README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en-US.md) · **Español**
 
-Un servidor MCP **escrito a mano en OCaml**: un par de manos trabajadoras para agentes de IA en *Stardew Valley* — **41 herramientas de intención** (incluida la lectura de la historia y el cierre de menús), desde labrar y cosechar hasta recoger objetos, comer, socializar y disfrutar de los festivales, con una ejecución fiable de principio a fin.
+Un servidor MCP **escrito a mano en OCaml**: un par de manos trabajadoras para agentes de IA en *Stardew Valley* — **43 herramientas de intención** (incluida la lectura de la historia y el cierre de menús), desde labrar y cosechar hasta recoger objetos, comer, socializar y disfrutar de los festivales, con una ejecución fiable de principio a fin.
 
 - **Capa de protocolo**: JSON-RPC 2.0 sobre stdio, implementado a mano (`initialize` / `tools/list` / `tools/call`), sin dependencias de frameworks MCP
 - **Capa de control**: HTTP nativo con keep-alive (sockets de OCaml) → [JunimoBridge](https://github.com/mlkgrnt/junimo-bridge) (por defecto `http://localhost:7850`) → el personaje del juego; también compatible con [NagiBridge-Remix](https://github.com/pendel001/NagiBridge-Remix) (`7842`, apuntando `STARDEW_API_URL` allí)
@@ -35,7 +35,7 @@ Solo necesitas dos cosas: ① un Windows con *Stardew Valley* instalado; ② un 
 ```
 ┌────────────┐   stdio (JSON-RPC)   ┌──────────────────┐   HTTP localhost:7850   ┌──────────────────┐
 │ Cliente MCP │ ◄──────────────────► │ junimo-mcp.exe  │ ◄─────────────────────► │  JunimoBridge    │ ──► Stardew Valley
-│  (tu IA)    │   41 herramientas    │    (OCaml 5.5)   │  HTTP nativo (socket)   │    (SMAPI mod)   │
+│  (tu IA)    │   43 herramientas    │    (OCaml 5.5)   │  HTTP nativo (socket)   │    (SMAPI mod)   │
 └────────────┘                       └──────────────────┘                         └──────────────────┘
 ```
 
@@ -100,7 +100,7 @@ Inicia el juego ejecutando `StardewModdingAPI.exe` en la carpeta del juego (**no
 | Codex | `~/.codex/config.toml` | `codex mcp add junimo -- "<EXE>"` |
 | DeepSeek Harness | perfil de dsh (`dsh plugin add`) | Usa el plugin [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo): un solo comando, exe incluido |
 
-> **Usuarios de DeepSeek Harness**: no hace falta escribir un cordis patch a mano. [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo) empaqueta las 41 herramientas de este proyecto como bundle de dsh. Incluye `junimo-mcp.exe`, un diagnóstico de despliegue (`junimo_doctor`), herramientas de ciclo de vida del juego (enfocar / iniciar / cargar partida), un skill incluido y el prompt de disciplina operativa.
+> **Usuarios de DeepSeek Harness**: no hace falta escribir un cordis patch a mano. [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo) empaqueta las 43 herramientas de este proyecto como bundle de dsh. Incluye `junimo-mcp.exe`, un diagnóstico de despliegue (`junimo_doctor`), herramientas de ciclo de vida del juego (enfocar / iniciar / cargar partida), un skill incluido y el prompt de disciplina operativa.
 >
 > ```bash
 > dsh plugin --profile web add github:mlkgrnt/dsh-junimo
@@ -141,6 +141,8 @@ curl -sS --noproxy '*' http://localhost:7850/status
 | | `plant` | Plantar por lotes (la casilla debe estar labrada; «ya hay un cultivo» se omite suavemente) |
 | | `water` | Escanea las casillas «plantadas y sin regar» y las riega una a una (rellena la regadera automáticamente) |
 | | `harvest` | Cosechar cultivos maduros por lotes (instantáneo en el juego; van directos al inventario) |
+| | `replant` | Cosecha y vuelve a sembrar la misma semilla en las casillas que quedaron vacías (los cultivos de rebrote no se arrancan) |
+| | `daily_routine` | Rutina diaria en una llamada: cosechar / resiembra / regar / acariciar / enviar / dormir (elige con `steps`) |
 | Cofres | `chest_scan` | Escanear todos los cofres del mapa actual (posición + contenido + ranura) |
 | | `chest_take` | Sacar de un cofre (`name` o `slot`; `count` por defecto = todo; si no cabe se queda dentro y se informa) |
 | | `chest_take_list` | Reunir una lista de varios cofres (solo cofres a ≤4 casillas, es decir, a tu alcance; los lejanos se listan en tooFar con coordenadas) |
@@ -266,7 +268,7 @@ En resumen: **en macOS y Linux el servidor se compila y funciona directamente; u
 
 | Documento | Para quién | Contenido |
 |---|---|---|
-| `AGENTS.md` *(chino simplificado)* | **Agentes de IA** | Despliegue + diez reglas de hierro + referencia de 41 herramientas + disciplina de desarrollo |
+| `AGENTS.md` *(chino simplificado)* | **Agentes de IA** | Despliegue + diez reglas de hierro + referencia de 43 herramientas + disciplina de desarrollo |
 | `README.md` / `README.zh-Hant.md` / `README.en-US.md` / `README.es-ES.md` | Humanos | Chino simplificado (zh-Hans, predeterminado) / Chino tradicional / Inglés / Español (este archivo) |
 | [dsh-junimo](https://github.com/mlkgrnt/dsh-junimo) | Usuarios de DeepSeek Harness | Plugin para dsh: exe incluido, instalación con un comando, diagnóstico de despliegue y herramientas de ciclo de vida |
 | `test/` | Desarrolladores | Suite de pruebas de cuatro capas |

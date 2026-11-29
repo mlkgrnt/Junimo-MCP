@@ -135,7 +135,7 @@ command = "<EXE>"
    - 正常返回 = 全链路通了 ✓
    - "连接失败" = 检查：游戏在跑吗 / 执行器 mod 是否就位（`Mods\JunimoBridge\` 或 `Mods\NagiBridge\`，应有 dll + `manifest.json`）/ 端口是否被占（`netstat -ano | findstr 7850`）/ 地址是不是写成了 127.0.0.1
    - "还没有进入存档" = 正常，请用户进档后再操作
-3. 确认工具列表为 41 个
+3. 确认工具列表为 43 个
 
 ### 部署常见问题
 
@@ -154,7 +154,7 @@ command = "<EXE>"
 
 1. **游戏在跑吗**：直接调 `get_state`。报"连接失败 / 游戏未启动"→ 游戏没开（提醒用户运行 `StardewModdingAPI.exe`，别走 Steam）。
 2. **进档了吗**：`get_state` 回答"游戏还没有进入存档"→ 在标题菜单，先让用户进档；未进档时所有动作工具都会拒绝。
-3. **工具齐吗**：你的工具列表应有 41 个（`get_state` … `minigame`）。少于 41 说明连接的是旧版本服务器（请确保指向最新版 `junimo-mcp.exe`）；改过 exe 后要重启客户端才会重新发现工具。
+3. **工具齐吗**：你的工具列表应有 43 个（`get_state` … `daily_routine`）。少于 43 说明连接的是旧版本服务器（请确保指向最新版 `junimo-mcp.exe`）；改过 exe 后要重启客户端才会重新发现工具。
 
 ## 十条铁律（先背，不然会翻车）
 
@@ -167,9 +167,11 @@ command = "<EXE>"
 7. **背包容量**：`harvest` 或大量取物前，先 `get_inventory` 确认空位（背包满时收获物会掉地上）。
 8. **体力管理**：批量农活在体力 <15% 时会主动中止；低了就 `eat`（回体力/HP）或回家 `sleep`。
 9. **"没有需要浇水的作物"不是错误**：雨天、洒水器覆盖、或刚浇过时，`water` 会这样回答——如实接受即可。
+11. **睡觉必须在农舍里发起**（`sleep` 现在会自动 warp 回农舍）：真机 2026-11-29 确定性复现——在农场/海滩强制睡，游戏会把日期推进到第二天但**跳过存盘**（`SaveGameInfo` 的 mtime 不动）；在农舍里睡就正常写盘。**判断落盘只信 mtime**。
+
 10. **节日查询用 `festival`**（今天/明天/下一个）；参加节日要走游戏原生入口（别 `warp` 到节日场地，不触发场景）。
 
-## 工具速查（41 个，按"我想…"找）
+## 工具速查（43 个，按"我想…"找）
 
 | 我想… | 工具 | 关键说明 |
 |---|---|---|
@@ -181,6 +183,8 @@ command = "<EXE>"
 | 换地图 | `warp` | 落点由游戏决定（安全落点），回执里有实际位置 |
 | 转向 | `face` | 0上/1右/2下/3左 |
 | 锄地 / 播种 / 浇水 / 收割（批量） | `till` / `plant` / `water` / `harvest` | 支持区域与自动扫描——**别一格一格调** |
+| 收完自动补种 | `replant` | 收割后把**刚收空的格子**种回同种种子（靠 mod 给的 `seedId`）；**再生作物只收不拔** |
+| 一键日常（收/补/浇/摸宠/出货/睡） | `daily_routine` | `steps` 可只跑几步；出货只卖作物/农产/鱼（古物矿种装备料理不动）；**睡完会核对写盘** |
 | 找东西在哪个箱子 | `chest_scan` | 全图箱子 + 内容 + 格号 |
 | 从箱子取物 | `chest_take` | 按 `name` 或 `slot`；`count` 缺省=全部 |
 | 跨箱凑齐一份清单 | `chest_take_list` | items 写 `"物品名 xN"`；只从玩家 4 格内的箱子取，够不着的会列出来（附坐标，走过去再叫一次） |
@@ -232,7 +236,7 @@ command = "<EXE>"
 - **构建**：`bash build.sh build`（→ `_build/default/bin/main.exe`）；`bash build.sh runtest`（单测）；`bash build.sh release`（拷进 `release/`）。受管 Cygwin 环境走 `build.sh`（Windows 细节见 README）；标准 opam 环境直接用 `dune build` / `dune runtest`。
 - **测试四层**：单测（`dune runtest`）→ mock 冒烟（`python test/mock_smoke.py`，**不需要游戏**，157 项）→ 真机脚本（`test/live_*.py`，需要游戏在跑）→ 压测（`live_soak.py`）。
 - **改行为 → 必须同步测试**：新增/修改端点要同步改 `test/mock_nagibridge.py` + `test/mock_smoke.py` 断言；涉及真机语义的补 `test/live_*.py`。
-- **代码地图**：`lib/mcp.ml`（协议核心）/ `lib/intents.ml`（41 个工具实现与渲染，最大文件；含**效果核验式动作** `op_use_effect`）/ `lib/game_api.ml`（端点封装）/ `lib/game_state.ml`（状态解析与中文渲染）/ `lib/wait.ml`（等待器 + 自适应结算 + `/walk_to` 到达轮询）/ `lib/http_client.ml`（HTTP 层：原生 socket + keep-alive，唯一 IO；`STARDEW_HTTP=curl` 回退）。依赖极简：仅 `yojson`。
+- **代码地图**：`lib/mcp.ml`（协议核心）/ `lib/intents.ml`（43 个工具实现与渲染，最大文件；含**效果核验式动作** `op_use_effect`）/ `lib/game_api.ml`（端点封装）/ `lib/game_state.ml`（状态解析与中文渲染）/ `lib/wait.ml`（等待器 + 自适应结算 + `/walk_to` 到达轮询）/ `lib/http_client.ml`（HTTP 层：原生 socket + keep-alive，唯一 IO；`STARDEW_HTTP=curl` 回退）。依赖极简：仅 `yojson`。
 - **两条"快路径"（`till`/`water`/`go_to` 内部自动选，无需 Agent 关心）**：`go_to` 走 mod 的 `/walk_to`（一次请求走全程 + 出发前校验越界/门格/站不住；`STARDEW_WALK=move` 可回退旧的分段接力）；`till`/`water` 在**工具升级等级 ≥1** 且格数 ≥4 时走 mod 的 `/tool_area`（矩形蓄力批量；`STARDEW_AREA=off|force` 可强制切换，`STARDEW_AREA_TIMEOUT` 调等待上限）。
 - **纪律**：不发假成功（报成功必须在游戏里真发生；失败必须有可读中文原因）。⚠️ **挥动的生效帧在 `/use` 返回后约 550ms 才落**（真机实测）：所以农活动作一律用 `op_use_effect` **回读地块直到终态出现**再继续下一格——睡固定时长会打断上一格的挥动，造成"3 格一行必丢中间格"式假成功。工具描述要写明"什么时候用 + 注意事项"。
 - **部署**：本地开发用新二进制放 `release/vN/junimo-mcp.exe`（`release/` 已 gitignore、不入库），更新 `~/.workbuddy/mcp.json` 指向它；**重启 WorkBuddy 后连接器才加载新版**。对外分发走 GitHub Releases（README 有下载链接）。

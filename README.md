@@ -4,7 +4,7 @@
 
 **简体中文** · [繁體中文](README.zh-Hant.md) · [English](README.en-US.md) · [Español](README.es-ES.md)
 
-用 **OCaml 手写**的 MCP 服务器：给 AI Agent 一副在《星露谷物语》里干活的手——**41 个意图工具（含剧情阅读与菜单关闭）**，从种地收割到取物聚餐、社交过节，全流程可靠执行。
+用 **OCaml 手写**的 MCP 服务器：给 AI Agent 一副在《星露谷物语》里干活的手——**43 个意图工具（含剧情阅读与菜单关闭）**，从种地收割到取物聚餐、社交过节，全流程可靠执行。
 
 - **协议层**：JSON-RPC 2.0 over stdio，手写实现（`initialize` / `tools/list` / `tools/call`），零 MCP 框架依赖
 - **控制层**：原生 HTTP + keep-alive（OCaml socket）→ [JunimoBridge](https://github.com/mlkgrnt/junimo-bridge)（默认 `http://localhost:7850`）→ 游戏内角色；也兼容 [NagiBridge-Remix](https://github.com/pendel001/NagiBridge-Remix)（`7842`，用 `STARDEW_API_URL` 指过去）
@@ -35,7 +35,7 @@ Agent 会照 `AGENTS.md` 的《部署安装》章节自动完成全部步骤：
 ```
 ┌────────────┐   stdio (JSON-RPC)   ┌──────────────────┐   HTTP localhost:7850   ┌──────────────────┐
 │ MCP 客户端  │ ◄──────────────────► │ junimo-mcp.exe  │ ◄─────────────────────► │  JunimoBridge    │ ──► 星露谷
-│  (你的 AI)  │     41 个意图工具     │    (OCaml 5.5)   │     原生 HTTP(socket)   │    (SMAPI mod)   │
+│  (你的 AI)  │     43 个意图工具     │    (OCaml 5.5)   │     原生 HTTP(socket)   │    (SMAPI mod)   │
 └────────────┘                       └──────────────────┘                         └──────────────────┘
 ```
 
@@ -144,6 +144,8 @@ curl -sS --noproxy '*' http://localhost:7850/status
 | | `plant` | 批量播种（目标格必须已锄；"已有作物"记软跳过） |
 | | `water` | 自动扫描"种了作物且未浇水"的格子逐格浇水（自动补水） |
 | | `harvest` | 批量收割成熟作物（游戏内瞬间完成，直接进包） |
+| | `replant` | 收完自动补种同种作物：收割后把**刚收空的格子**种回同种种子（再生作物只收不拔） |
+| | `daily_routine` | 一键日常：收菜 / 补种 / 浇水 / 摸宠物 / 出货 / 睡觉一条龙（可用 `steps` 只跑几步） |
 | 箱子 | `chest_scan` | 扫描当前地图所有箱子（位置 + 内容 + 格号） |
 | | `chest_take` | 单箱取物（`name` 或 `slot`；`count` 缺省 = 全部；放不下留在箱里并如实回报） |
 | | `chest_take_list` | 跨箱批量取物（只从"够得着"≤4 格的箱子凑清单；远箱列入 tooFar 附坐标） |

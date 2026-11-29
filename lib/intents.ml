@@ -1857,6 +1857,7 @@ let tool_sleep =
       "睡觉，结束当前这一天（mod 自动回床上、验证后翻日）。\
        什么时候用：一天干完要「落盘」时——星露谷只在睡觉/翻日时存档，直接关游戏会让当天白干；\
        长任务收尾建议睡一觉保住成果。返回新一天的日期/季节/体力/金币。\
+       不在农舍会自动先 warp 回农舍（**必须** —— 在野外强制睡游戏会跳过存盘）。\
        注意：睡觉后当天剩余时间不可再干活；有菜单开着会失败（先处理菜单）。";
     schema = obj_schema [];
     with_strip = true;
@@ -1867,6 +1868,22 @@ let tool_sleep =
         | Some m ->
             failwith (Printf.sprintf "当前有菜单打开（%s），无法睡觉。请先处理菜单。" m)
         | None -> ());
+        (* 🛏 **必须在农舍里**发起睡眠。真机 2026-11-29 确定性复现：
+           在农场 / 海滩强制睡，游戏会把日期推进到第二天，但**跳过存盘**（SaveGameInfo 的
+           mtime 纹丝不动）；在农舍里睡（站在哪儿不重要，isInBed 是 mod 手动置的）就正常写盘。
+           所以这里先回农舍，别让调用方每次自杀式踩一遍"翻日了但没落盘"。 *)
+        if st0.loc_name <> "FarmHouse" then begin
+          (try ignore (Game_api.warp ~location:"FarmHouse" ()) with _ -> ());
+          ignore
+            (Wait.poll_until ~timeout:15.0 ~interval:0.3 (fun () ->
+                 (Game_state.fetch ()).loc_name = "FarmHouse"));
+          let now = (Game_state.fetch ()).loc_name in
+          if now <> "FarmHouse" then
+            failwith
+              (Printf.sprintf
+                 "睡觉前要回农舍，但 warp 没成功（还在 %s）。请手动回家再睡。" now)
+        end;
+        let st0 = Game_state.fetch () in
         let d0 = st0.day in
         (* 睡之前先记下存档文件的最新时间，睡完拿它比对 —— 见 latest_save_mtime 的注释 *)
         let save_mtime0 = latest_save_mtime () in
@@ -1981,6 +1998,60 @@ let tool_buy =
           (Game_state.get_int res [ "remainingGold" ]));
   }
 
+(* 背包里每个名字的总数量（[("Sardine", 2); ...]）。
+   为什么要它：`/sell` 的回执只给"每格一条名字"，不给堆叠数 ——
+   想报准"卖了几条鱼"，只能卖之前先拍一张数量快照。 *)
+let inventory_stacks (st : Game_state.t) : (string * int) list =
+  match Game_state.member "inventory" st.raw with
+  | Some (`List items) ->
+      List.filter_map
+        (fun it ->
+          let nm = Game_state.get_str it [ "name" ] in
+          let n =
+            match Game_state.member "stack" it with
+            | Some v -> Game_state.to_int v
+            | None -> 1
+          in
+          if nm = "" then None else Some (nm, n))
+        items
+  | _ -> []
+
+(* /sell 回执 → (总件数, [(物品名, 数量)])。
+
+   ⚠️ 真机 2026-11-29 核对：`sold` 是**物品名字符串数组**（卖 2 个就是 ["Parsnip","Parsnip"]），
+   总件数在 `count` 里；**没有价格字段**（发货箱次日早上才结算）。旧版曾给对象
+   {item,count,price}，所以两种形状都吃，别把老 mod 弄坏。 *)
+let sell_summary (res : Yojson.Safe.t) : int * (string * int) list =
+  let items =
+    match Game_state.member "sold" res with Some (`List l) -> l | _ -> []
+  in
+  let parts =
+    List.filter_map
+      (fun it ->
+        match it with
+        | `String s when s <> "" -> Some (s, 1)
+        | `Assoc _ ->
+            let n = Game_state.get_str it [ "item" ] in
+            let c = max 1 (Game_state.get_int it [ "count" ]) in
+            if n = "" then None else Some (n, c)
+        | _ -> None)
+      items
+  in
+  let grouped =
+    List.fold_left
+      (fun acc (n, c) ->
+        let prev = match List.assoc_opt n acc with Some v -> v | None -> 0 in
+        (n, prev + c) :: List.remove_assoc n acc)
+      [] parts
+    |> List.rev
+  in
+  let total =
+    match Game_state.member "count" res with
+    | Some v -> Game_state.to_int v
+    | None -> List.fold_left (fun a (_, c) -> a + c) 0 grouped
+  in
+  (total, grouped)
+
 let tool_ship =
   {
     name = "ship";
@@ -2012,28 +2083,23 @@ let tool_ship =
            && match name with None | Some "" -> true | _ -> false
         then failwith "至少指定 name（发某物品）或 all=true（发所有可卖品）之一";
         let _ = require_world () in
+        let before = inventory_stacks (Game_state.fetch ()) in
         let res = Game_api.sell ?name ~all () in
-        let sold =
-          match Game_state.member "sold" res with Some (`List l) -> l | _ -> []
-        in
-        if sold = [] then "没有物品被放入发货箱（背包里没有匹配的可卖物品）。"
+        let _, grouped = sell_summary res in
+        if grouped = [] then "没有物品被放入发货箱（背包里没有匹配的可卖物品）。"
         else begin
-          let total =
-            List.fold_left
-              (fun acc it -> acc + Game_state.get_int it [ "price" ])
-              0 sold
+          let qty n =
+            List.fold_left (fun a (k, v) -> if k = n then a + v else a) 0 before
           in
           let lines =
             List.map
-              (fun it ->
-                Printf.sprintf "%s x%d（%dg）"
-                  (Game_state.get_str it [ "item" ])
-                  (Game_state.get_int it [ "count" ])
-                  (Game_state.get_int it [ "price" ]))
-              sold
+              (fun (n, _) ->
+                let q = qty n in
+                if q > 1 then Printf.sprintf "%s x%d" n q else n)
+              grouped
           in
-          Printf.sprintf "已放入发货箱 %d 项（预计明早结算，合计约 %dg）：%s。"
-            (List.length sold) total (String.concat "、" lines)
+          Printf.sprintf "已放入发货箱：%s。钱次日早上结算（/sell 不给价格）。"
+            (String.concat "、" lines)
         end);
   }
 
@@ -3067,6 +3133,339 @@ let tool_minigame =
         | other -> failwith (Printf.sprintf "action 只能是 read / key / quit，收到 %s" other));
   }
 
+(* ---------- 日常一条龙 ---------- *)
+
+(* 复用上面已定义的工具记录（**不能查 `all`** —— 它在文件末尾，会形成前向引用）。 *)
+let daily_dispatch =
+  [
+    ("replant", tool_replant);
+    ("harvest", tool_harvest);
+    ("water", tool_water);
+    ("sleep", tool_sleep);
+  ]
+
+let err_text = function Failure m -> m | e -> Printexc.to_string e
+
+(* 农场扫描：在若干锚点用大半径扫一遍，收集作物格与宠物。
+
+   为什么要「先看清全局」：作物可能散在整张农场，而 harvest / water 的**有效半径
+   比请求的小**（真机踩过：给 25 只覆盖身边几格），贴着玩家扫会漏掉远处的田。
+   锚点按 2*radius-6 的步长铺满地图，超过 9 个就均匀抽稀 —— 单次日常不该扫 30 个点。 *)
+let survey_farm ~radius () :
+    (int * int * bool * bool) list * (string * int * int) list =
+  let st = Game_state.fetch () in
+  let w = max 1 st.loc_w in
+  let h = max 1 st.loc_h in
+  let step = max 8 ((radius * 2) - 6) in
+  let pts = ref [] in
+  let y = ref 4 in
+  while !y <= h - 2 do
+    let x = ref 4 in
+    while !x <= w - 2 do
+      pts := (!x, !y) :: !pts;
+      x := !x + step
+    done;
+    y := !y + step
+  done;
+  let anchors = List.rev !pts in
+  let n = List.length anchors in
+  let anchors =
+    if n > 9 then List.filteri (fun i _ -> i mod (max 1 (n / 9)) = 0) anchors
+    else anchors
+  in
+  let crops = Hashtbl.create 256 in
+  let pets = ref [] in
+  List.iter
+    (fun (ax, ay) ->
+      (try ignore (Game_api.position ~x:ax ~y:ay ()) with _ -> ());
+      match (try Some (Game_api.surroundings ~radius ()) with _ -> None) with
+      | None -> ()
+      | Some sur ->
+          (match Game_state.member "tiles" sur with
+          | Some (`List ts) ->
+              List.iter
+                (fun t ->
+                  if Game_state.get_str t [ "crop" ] <> "" then begin
+                    let x = Game_state.get_int t [ "x" ] in
+                    let y = Game_state.get_int t [ "y" ] in
+                    let hv =
+                      match Game_state.member "harvestable" t with
+                      | Some (`Bool b) -> b
+                      | _ -> false
+                    in
+                    let wtr =
+                      match Game_state.member "watered" t with
+                      | Some (`Bool b) -> b
+                      | _ -> false
+                    in
+                    Hashtbl.replace crops (x, y) (hv, wtr)
+                  end)
+                ts
+          | _ -> ());
+          (match Game_state.member "npcs" sur with
+          | Some (`List ns) ->
+              List.iter
+                (fun c ->
+                  if Game_state.get_str c [ "kind" ] = "pet" then begin
+                    let px = Game_state.get_int c [ "x" ] in
+                    let py = Game_state.get_int c [ "y" ] in
+                    if not (List.exists (fun (_, a, b) -> a = px && b = py) !pets) then
+                      pets :=
+                        (Game_state.get_str c [ "name" ], px, py) :: !pets
+                  end)
+                ns
+          | _ -> ()))
+    anchors;
+  ( Hashtbl.fold (fun (x, y) (hv, wtr) acc -> (x, y, hv, wtr) :: acc) crops [],
+    List.rev !pets )
+
+(* 把格子按 bucket×bucket 粗分簇：一簇 = 一次站位 + 一次半径动作。 *)
+let clusters_of ~bucket (cells : (int * int) list) : (int * int) list list =
+  let tbl = Hashtbl.create 16 in
+  List.iter
+    (fun (x, y) ->
+      let key = (x / bucket, y / bucket) in
+      let prev = match Hashtbl.find_opt tbl key with Some l -> l | None -> [] in
+      Hashtbl.replace tbl key ((x, y) :: prev))
+    cells;
+  Hashtbl.fold (fun _ l acc -> List.rev l :: acc) tbl []
+
+let cluster_center (cells : (int * int) list) : int * int =
+  let n = max 1 (List.length cells) in
+  ( List.fold_left (fun a (x, _) -> a + x) 0 cells / n,
+    List.fold_left (fun a (_, y) -> a + y) 0 cells / n )
+
+let tool_daily_routine =
+  {
+    name = "daily_routine";
+    description =
+      "一键日常：把「起床 → 收菜 / 补种 → 浇水 → 摸宠物 → 出货 → 睡」收成一个意图工具。\
+       什么时候用：想推过一天、又不想一步步敲十几个工具时；也是「每天开工」的默认动作。\
+       步骤：收菜(harvest) / 补种(replant) / 浇水(water) / 摸宠物(pet) / 出货(ship) / 睡觉(sleep)，\
+       用 steps 只要其中几步（逗号分隔），如 steps=\"water,ship\"；doReplant=true 会在收菜时顺手补种。\
+       注意：①出货只卖**作物 / 农产 / 鱼**，古物、矿、种子、装备、料理一律不动；\
+       ②睡觉是唯一落盘的点，睡完会核对存档文件时间（白天强触发睡觉可能不落盘，会如实报错）；\
+       ③不在农场会先 warp 回农场；④大农场靠「锚点扫描」，极远处的角落可能漏 —— 漏了单独补一次 harvest。";
+    schema =
+      obj_schema
+        [
+          ( "steps",
+            p_str
+              "要做哪些步骤，逗号分隔：harvest / replant / water / pet / ship / sleep（缺省 = 除 replant 外全做）" );
+          ( "doReplant",
+            p_bool ~default:false "收菜时顺手把收空的格子种回同种作物（等价于 steps 里加 replant）" );
+          ("radius", p_int ~minimum:8 ~maximum:30 ~default:12 "扫描半径（格），默认 12");
+          ( "shipMax",
+            p_int ~minimum:0 ~maximum:60 ~default:20 "出货最多卖几类物品，默认 20" );
+        ];
+    with_strip = true;
+    run =
+      (fun args ->
+        let radius = get_int args "radius" 12 in
+        let ship_max = get_int args "shipMax" 20 in
+        let steps_str = get_str args "steps" "" in
+        let do_replant =
+          match Game_state.member "doReplant" args with
+          | Some (`Bool b) -> b
+          | _ -> false
+        in
+        let steps =
+          let raw =
+            if String.trim steps_str = "" then
+              [ "harvest"; "water"; "pet"; "ship"; "sleep" ]
+            else
+              String.split_on_char ',' steps_str
+              |> List.map String.trim
+              |> List.filter (fun s -> s <> "")
+          in
+          if do_replant && not (List.mem "replant" raw) then
+            "replant" :: List.filter (fun s -> s <> "harvest") raw
+          else raw
+        in
+        let want s = List.mem s steps in
+        let known = [ "harvest"; "replant"; "water"; "pet"; "ship"; "sleep" ] in
+        List.iter
+          (fun s ->
+            if not (List.mem s known) then
+              failwith
+                (Printf.sprintf "不认识的步骤 %s（可选：%s）" s
+                   (String.concat " / " known)))
+          steps;
+        let _ = require_world () in
+        let notes = ref [] in
+        let add s = notes := !notes @ [ s ] in
+        let step name f =
+          if want name then
+            match (try Ok (f ()) with e -> Error (err_text e)) with
+            | Ok s -> add s
+            | Error m -> add (Printf.sprintf "%s：失败 —— %s" name m)
+        in
+        (* 0) 先站到农场上（作物都在 Farm） *)
+        let st = Game_state.fetch () in
+        if st.loc_name <> "Farm" then begin
+          (try ignore (Game_api.warp ~location:"Farm" ()) with _ -> ());
+          ignore
+            (Wait.poll_until ~timeout:20.0 ~interval:0.3 (fun () ->
+                 (Game_state.fetch ()).loc_name = "Farm"));
+          let now = (Game_state.fetch ()).loc_name in
+          if now <> "Farm" then
+            failwith
+              (Printf.sprintf "人现在在 %s，warp 回农场没成功 —— 日常得在农场做。" now)
+        end;
+        (* 1) 一次扫描，收菜 / 补水 / 宠物共用 *)
+        let need_scan =
+          want "harvest" || want "replant" || want "water" || want "pet"
+        in
+        let crops, pets = if need_scan then survey_farm ~radius () else ([], []) in
+        let mature = List.filter (fun (_, _, hv, _) -> hv) crops in
+        let thirsty = List.filter (fun (_, _, _, w) -> not w) crops in
+        let act_per_cluster ~tool_name ~tag (cells : (int * int) list) =
+          let clusters = clusters_of ~bucket:14 cells in
+          let seen = ref [] in
+          List.iter
+            (fun cl ->
+              let cx, cy = cluster_center cl in
+              (try ignore (Game_api.position ~x:cx ~y:cy ()) with _ -> ());
+              match List.assoc_opt tool_name daily_dispatch with
+              | None -> ()
+              | Some t ->
+                  let r = t.run (`Assoc [ ("radius", `Int 10) ]) in
+                  let head =
+                    match String.split_on_char '\n' r with
+                    | h :: _ -> h
+                    | [] -> ""
+                  in
+                  seen := !seen @ [ head ])
+            clusters;
+          Printf.sprintf "%s：%d 簇 / %d 格 —— %s" tag (List.length clusters)
+            (List.length cells)
+            (String.concat " ｜ " !seen)
+        in
+        (* 2) 收菜（或收+补种） *)
+        if want "replant" then
+          step "replant" (fun () ->
+              if mature = [] then "补种：没有成熟作物"
+              else
+                act_per_cluster ~tool_name:"replant" ~tag:"收+补种"
+                  (List.map (fun (x, y, _, _) -> (x, y)) mature))
+        else
+          step "harvest" (fun () ->
+              if mature = [] then "收菜：没有成熟作物"
+              else
+                act_per_cluster ~tool_name:"harvest" ~tag:"收菜"
+                  (List.map (fun (x, y, _, _) -> (x, y)) mature));
+        (* 3) 浇水 *)
+        step "water" (fun () ->
+            if thirsty = [] then "浇水：半径内的作物都浇过了"
+            else
+              act_per_cluster ~tool_name:"water" ~tag:"浇水"
+                (List.map (fun (x, y, _, _) -> (x, y)) thirsty));
+        (* 4) 摸宠物 *)
+        step "pet" (fun () ->
+            match pets with
+            | [] -> "摸宠物：农场和屋里都没扫到宠物（可能还没领养，或它躲在扫不到的角落）"
+            | (nm, px, py) :: _ -> (
+                match stand_and_face (px, py) with
+                | Error why -> Printf.sprintf "摸宠物：走到 %s 旁边失败（%s）" nm why
+                | Ok () -> (
+                    let _ = Game_api.interact () in
+                    Printf.sprintf
+                      "摸宠物：对 %s（%d,%d）做了互动（没法核对是否真的摸到 —— mod 没暴露 wasPetToday）"
+                      nm px py)));
+        (* 5) 出货：只卖作物 / 农产 / 鱼 *)
+        step "ship" (fun () ->
+            let st = Game_state.fetch () in
+            (* 白名单用 **catNum**（游戏里的 Object.Category，语言无关）：
+               -75 蔬菜 / -79 水果 / -80 花 / -81 采集 / -4 鱼 / -5 蛋 / -6 奶。
+               古物(-23)、矿、种子(-74)、装备、料理**一律不动** —— 自动卖古物是不可原谅的。
+               不用 `category` 字符串：它是本地化的（防风草报「蔬菜」而不是「作物」）。 *)
+            let sellable_cat = [ -75; -79; -80; -81; -4; -5; -6 ] in
+            let stacks =
+              match Game_state.member "inventory" st.raw with
+              | Some (`List items) ->
+                  items
+                  |> List.filter_map (fun it ->
+                         let cat =
+                           match Game_state.member "catNum" it with
+                           | Some v -> Game_state.to_int v
+                           | None -> 0
+                         in
+                         let nm = Game_state.get_str it [ "name" ] in
+                         let is_tool =
+                           match Game_state.member "isTool" it with
+                           | Some (`Bool b) -> b
+                           | _ -> false
+                         in
+                         let n =
+                           match Game_state.member "stack" it with
+                           | Some v -> max 1 (Game_state.to_int v)
+                           | None -> 1
+                         in
+                         if (not is_tool) && nm <> "" && List.mem cat sellable_cat
+                         then Some (nm, n)
+                         else None)
+              | _ -> []
+            in
+            let qty n =
+              List.fold_left (fun a (k, v) -> if k = n then a + v else a) 0 stacks
+            in
+            let names = List.sort_uniq compare (List.map fst stacks) in
+            let names =
+              if List.length names > ship_max then
+                List.filteri (fun i _ -> i < ship_max) names
+              else names
+            in
+            if names = [] then "出货：背包里没有可卖的作物/农产/鱼"
+            else begin
+              let lines = ref [] in
+              let total = ref 0 in
+              List.iter
+                (fun nm ->
+                  match (try Some (Game_api.sell ~name:nm ()) with _ -> None) with
+                  | None -> ()
+                  | Some res ->
+                      let _, grouped = sell_summary res in
+                      List.iter
+                        (fun (item, _) ->
+                          let q = qty item in
+                          total := !total + q;
+                          lines :=
+                            (if q > 1 then Printf.sprintf "%s x%d" item q else item)
+                            :: !lines)
+                        grouped)
+                names;
+              if !lines = [] then "出货：没有可卖的作物/农产/鱼"
+              else
+                Printf.sprintf "出货：%d 件 —— %s（钱次日早上结算）" !total
+                  (String.concat "、" (List.rev !lines))
+            end);
+        (* 6) 睡觉（唯一落盘的点） *)
+        step "sleep" (fun () ->
+            let clear_menus () =
+              let still_open () =
+                (Game_state.fetch ()).active_menu <> None
+              in
+              if still_open () then begin
+                (try ignore (Game_api.menu_close ()) with _ -> ());
+                ignore (Wait.poll_until ~timeout:2.5 ~interval:0.2 (fun () -> not (still_open ())));
+                (* LevelUpMenu 这种不认 menu_close，得按 Esc *)
+                if still_open () then begin
+                  (try ignore (Game_api.key ~key:"escape" ~count:2 ()) with _ -> ());
+                  ignore (Wait.poll_until ~timeout:2.5 ~interval:0.2 (fun () -> not (still_open ())))
+                end
+              end
+            in
+            clear_menus ();
+            let st = Game_state.fetch () in
+            (match st.active_menu with
+            | Some m ->
+                Printf.sprintf "睡觉：菜单 %s 关不掉，没睡（手动处理后再跑 sleep）" m
+            | None -> (List.assoc "sleep" daily_dispatch).run (`Assoc [])));
+        String.concat "\n"
+          (("日常：`" ^ String.concat " / " steps ^ "`")
+          :: List.map (fun s -> "· " ^ s) !notes));
+  }
+
 let all : tool list =
   [
     tool_get_state;
@@ -3091,6 +3490,7 @@ let all : tool list =
     tool_harvest;
     (* 生计组（v2） *)
     tool_sleep;
+    tool_daily_routine;
     tool_buy;
     tool_ship;
     tool_chest_read;
